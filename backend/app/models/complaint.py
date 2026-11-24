@@ -7,13 +7,13 @@ from app.db.base import Base
 import enum
 
 class ComplaintStatus(str, enum.Enum):
-    RECEIVED       = "received"
-    TRANSCRIBING   = "transcribing"
-    FORMALISING    = "formalising"
-    PENDING_REVIEW = "pending_review"
-    ESCALATED      = "escalated"
-    RESOLVED       = "resolved"
-    REJECTED       = "rejected"
+    RECEIVED       = "RECEIVED"
+    TRANSCRIBING   = "TRANSCRIBING"
+    FORMALISING    = "FORMALISING"
+    PENDING_REVIEW = "PENDING_REVIEW"
+    ESCALATED      = "ESCALATED"
+    RESOLVED       = "RESOLVED"
+    REJECTED       = "REJECTED"
 
 class Complaint(Base):
     __tablename__ = "complaints"
