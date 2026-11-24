@@ -97,6 +97,20 @@ def process_complaint_task(
 
         run_async(save_complaint())
 
+        # ── Broadcast to dashboard via SSE ──────────────────────────────────────
+        try:
+            from app.services.sse import sse_broadcaster
+            run_async(sse_broadcaster.publish({
+                "event": "new_complaint",
+                "complaint_id": complaint_id,
+                "crime_category": structured.get("crime_category"),
+                "suspected_amount": structured.get("suspected_amount"),
+                "victim_phone": phone,
+                "status": "pending_review",
+            }))
+        except Exception:
+            pass  # SSE failure must never break the pipeline
+
         summary = (
             f"✅ *Complaint Filed Successfully*\n\n"
             f"📋 Reference ID: `{complaint_id[:8].upper()}`\n"
