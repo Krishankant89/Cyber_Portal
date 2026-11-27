@@ -73,13 +73,18 @@ def process_complaint_task(
             raw_text = text
             r2_key = None
 
+        from app.services.sanitiser import sanitise_user_input
+
+        raw_text = sanitise_user_input(raw_text)
         structured = run_async(formalise_complaint(raw_text))
 
         async def save_complaint():
+            from app.core.encryption import encrypt
+
             async with AsyncSessionLocal() as db:
                 complaint = Complaint(
                     id=uuid.UUID(complaint_id),
-                    victim_phone=phone,
+                    victim_phone=encrypt(phone),
                     victim_name=structured.get("victim_name"),
                     raw_transcript=raw_text,
                     audio_r2_key=r2_key,
@@ -105,27 +110,31 @@ def process_complaint_task(
                 "complaint_id": complaint_id,
                 "crime_category": structured.get("crime_category"),
                 "suspected_amount": structured.get("suspected_amount"),
-                "victim_phone": phone,
                 "status": "pending_review",
             }))
         except Exception:
             pass  # SSE failure must never break the pipeline
 
         summary = (
-            f"✅ *Complaint Filed Successfully*\n\n"
-            f"📋 Reference ID: `{complaint_id[:8].upper()}`\n"
-            f"🏷️ Category: {structured.get('crime_category', 'Under Review')}\n"
+            f"📋 *NEW COMPLAINT FILED*\n\n"
+            f"🔖 Incident ID: `{complaint_id[:13].upper()}`\n"
+            f"⚖️ Applicable Laws: Section 66C IT Act 2000, Section 66D IT Act 2000\n"
             f"💰 Amount: ₹{structured.get('suspected_amount', 'N/A')}\n\n"
-            f"An operator will review your complaint shortly. "
-            f"You will receive updates here on WhatsApp.\n\n"
-            f"🆘 For immediate help, call *1930* (National Cybercrime Helpline)"
+            f"🎯 Reported Against: {structured.get('suspected_upi') or structured.get('suspected_account') or 'Unknown'}\n"
+            f"👤 Complainant: {structured.get('victim_name') or 'Not provided'}\n\n"
+            f"🏷️ Category: {structured.get('crime_category', 'Under Review')}\n\n"
+            f"📌 *Next Steps:*\n"
+            f"1. Keep your transaction UTR number ready\n"
+            f"2. Call *1930* immediately to freeze funds\n"
+            f"3. An operator will review your complaint shortly\n\n"
+            f"⚠️ Act within the golden hour to maximise fund recovery."
         )
         run_async(wa.send_text(phone, summary))
 
         run_async(session.set_state(phone, SessionState.IDLE))
         logger.info("pipeline_complete", complaint_id=complaint_id)
     except Exception as exc:
-        logger.error("pipeline_failed", phone=phone, error=str(exc))
+        logger.error("pipeline_failed", phone=phone[-4:], error=str(exc))
         try:
             run_async(session.set_state(phone, SessionState.IDLE))
         except Exception:
