@@ -125,7 +125,16 @@ export default function ComplaintDetail({
         {/* Raw transcript */}
         {complaint.raw_transcript && (
           <div className="bg-gray-900 border border-gray-800 rounded-xl p-6">
-            <h2 className="text-sm font-semibold text-gray-300 mb-3">Raw Transcript</h2>
+            <div className="flex items-center gap-2 mb-3">
+              <h2 className="text-sm font-semibold text-gray-300">
+                {complaint.input_type === "voice" ? "🎙️ Voice Transcript (Whisper)" : "💬 Text Input"}
+              </h2>
+              {complaint.input_type === "voice" && (
+                <span className="text-xs bg-purple-500/20 text-purple-400 border border-purple-500/30 px-2 py-0.5 rounded-full">
+                  Auto-transcribed
+                </span>
+              )}
+            </div>
             <p className="text-gray-400 text-sm leading-relaxed whitespace-pre-wrap">
               {complaint.raw_transcript}
             </p>
