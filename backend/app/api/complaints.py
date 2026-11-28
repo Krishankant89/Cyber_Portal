@@ -201,3 +201,190 @@ async def update_status(
     })
 
     return {"ok": True, "status": body.status.value}
+
+
+# ── Victim-facing endpoints (no operator auth required) ───────────────────────
+
+class VictimLookup(BaseModel):
+    phone: str
+    incident_id: str
+
+
+@router.post("/lookup")
+async def victim_lookup(
+    body: VictimLookup,
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Victim-facing endpoint. No operator auth required.
+    Victim provides their phone number and the incident ID from their WhatsApp reply.
+    Returns complaint status and safe next-steps — no sensitive operator data.
+    """
+    from app.core.encryption import decrypt_or_legacy
+
+    result = await db.execute(
+        select(Complaint).order_by(desc(Complaint.created_at)).limit(50)
+    )
+    all_complaints = result.scalars().all()
+
+    normalized_input = body.phone.strip().lstrip("+").replace(" ", "").replace("-", "")
+    incident_id = body.incident_id.strip().upper()
+    if not normalized_input or len(incident_id) != 8:
+        raise HTTPException(
+            status_code=404,
+            detail="No complaint found. Check your phone number and incident ID.",
+        )
+
+    matched = None
+    for complaint in all_complaints:
+        try:
+            decrypted_phone = decrypt_or_legacy(complaint.victim_phone) if complaint.victim_phone else ""
+            normalized_stored = (
+                decrypted_phone.strip().lstrip("+").replace(" ", "").replace("-", "")
+            )
+
+            if (
+                normalized_stored.endswith(normalized_input[-10:])
+                and str(complaint.id).replace("-", "")[:8].upper() == incident_id
+            ):
+                matched = complaint
+                break
+        except Exception:
+            continue
+
+    if not matched:
+        raise HTTPException(
+            status_code=404,
+            detail="No complaint found. Check your phone number and incident ID.",
+        )
+
+    next_steps = _get_next_steps(matched)
+
+    return {
+        "incident_id": str(matched.id)[:8].upper(),
+        "status": matched.status.value,
+        "status_label": _status_label(matched.status.value),
+        "crime_category": matched.crime_category,
+        "suspected_amount": matched.suspected_amount,
+        "created_at": matched.created_at.isoformat() if matched.created_at else None,
+        "next_steps": next_steps,
+        "formal_complaint_preview": (
+            matched.formal_complaint[:300] + "..."
+            if matched.formal_complaint and len(matched.formal_complaint) > 300
+            else matched.formal_complaint
+        ),
+    }
+
+
+def _status_label(status: str) -> str:
+    labels = {
+        "RECEIVED": "Received — being processed",
+        "TRANSCRIBING": "Transcribing your statement",
+        "FORMALISING": "Generating formal complaint",
+        "PENDING_REVIEW": "Under operator review",
+        "ESCALATED": "Escalated to authorities",
+        "RESOLVED": "Resolved",
+        "REJECTED": "Rejected — please re-submit",
+    }
+    return labels.get(status, status)
+
+
+def _get_next_steps(complaint: Complaint) -> list[dict]:
+    """Return actionable next steps based on complaint status and category."""
+    steps = []
+
+    if complaint.status.value in ("RECEIVED", "TRANSCRIBING", "FORMALISING", "PENDING_REVIEW"):
+        steps.append({
+            "id": "helpline",
+            "title": "Call 1930 Immediately",
+            "description": "Call the National Cybercrime Helpline to freeze funds within the golden hour.",
+            "action_label": "Call 1930",
+            "action_url": "tel:1930",
+            "urgent": True,
+        })
+
+    if complaint.suspected_account or complaint.suspected_upi:
+        steps.append({
+            "id": "bank",
+            "title": "Report to Your Bank",
+            "description": "Contact your bank's fraud helpline and request a freeze on the transaction.",
+            "action_label": "Find Bank Helpline",
+            "action_url": "https://cybercrime.gov.in",
+            "urgent": complaint.status.value in ("RECEIVED", "PENDING_REVIEW"),
+        })
+
+    steps.append({
+        "id": "portal",
+        "title": "File on cybercrime.gov.in",
+        "description": "File your formal complaint on the official government cybercrime portal.",
+        "action_label": "Open Portal",
+        "action_url": "https://cybercrime.gov.in",
+        "urgent": False,
+    })
+
+    if complaint.status.value == "ESCALATED":
+        steps.append({
+            "id": "fir",
+            "title": "File an FIR",
+            "description": "Visit your nearest police station with your incident ID and complaint draft.",
+            "action_label": "Find Police Station",
+            "action_url": "https://www.google.com/maps/search/police+station",
+            "urgent": False,
+        })
+
+    return steps
+
+
+@router.post("/mock-test-complaint")
+async def create_mock_complaint(
+    db: AsyncSession = Depends(get_db),
+    _: Operator = Depends(get_current_operator),
+):
+    """
+    Create a mock complaint with realistic data for testing the full UI.
+    Operator auth required. Dev/staging use only.
+    """
+    import uuid as uuid_lib
+    from app.core.encryption import encrypt
+
+    if settings.APP_ENV == "production":
+        raise HTTPException(status_code=404, detail="Not found")
+
+    mock_id = uuid_lib.uuid4()
+    complaint = Complaint(
+        id=mock_id,
+        victim_phone=encrypt("919876543210"),
+        victim_name="Manju Sharma",
+        input_type="voice",
+        raw_transcript=(
+            "Hello, my name is Manju and a guy called Damodar called me yesterday "
+            "saying that he is from HDFC bank. So I trusted him and I said my OTP "
+            "because it was my pension time and he said to get your pension, you need "
+            "to say the OTP. I said and immediately the money which was around 60,000 "
+            "got debited from my account. What should I do right now? I am so worried."
+        ),
+        formal_complaint=(
+            "I, Manju Sharma, hereby lodge this formal cybercrime complaint. "
+            "On the date of the incident, I received a call from an individual named Damodar "
+            "who identified himself as an HDFC Bank official. Under the pretext of processing "
+            "my pension disbursement, the caller fraudulently obtained my One-Time Password (OTP). "
+            "Immediately thereafter, an unauthorized transaction of INR 60,000 was debited from "
+            "my account. I request immediate action to freeze the fraudulent account and recover "
+            "the stolen funds. This complaint is filed under Section 66C and Section 66D of the "
+            "Information Technology Act, 2000, and Section 420 of the Indian Penal Code."
+        ),
+        crime_category="OTP Scam",
+        suspected_amount="60000",
+        suspected_upi=None,
+        suspected_account="HDFC_fraud_account",
+        status=ComplaintStatus.PENDING_REVIEW,
+    )
+    db.add(complaint)
+    await db.commit()
+
+    return {
+        "incident_id": str(mock_id)[:8].upper(),
+        "complaint_id": str(mock_id),
+        "message": "Mock complaint created. Use incident ID + phone 919876543210 to test victim portal.",
+        "test_phone": "919876543210",
+    }
