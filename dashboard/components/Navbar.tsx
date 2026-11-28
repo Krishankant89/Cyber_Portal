@@ -16,12 +16,22 @@ export default function Navbar() {
         <span className="font-bold text-white">SAMARTH-AI</span>
         <span className="text-gray-500 text-sm">Operator Dashboard</span>
       </div>
-      <button
-        onClick={logout}
-        className="text-sm text-gray-400 hover:text-white transition"
-      >
-        Sign out
-      </button>
+      <div className="flex items-center gap-4">
+        <a
+          href="/track"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-sm text-gray-400 hover:text-white transition"
+        >
+          Victim Portal ↗
+        </a>
+        <button
+          onClick={logout}
+          className="text-sm text-gray-400 hover:text-white transition"
+        >
+          Sign out
+        </button>
+      </div>
     </header>
   );
 }
